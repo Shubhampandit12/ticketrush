@@ -6,7 +6,7 @@
 // not just when called directly against Redis.
 const BASE_URL = process.env.INVENTORY_URL || 'http://localhost:4001';
 const ADMIN_SECRET = process.env.ADMIN_RESET_SECRET || 'change-me-in-production';
-const INITIAL_STOCK = Number(process.env.TEST_INITIAL_STOCK || 200);
+const INITIAL_STOCK = Number(process.env.TEST_INITIAL_STOCK || 100);
 const CONCURRENT_REQUESTS = Number(process.env.TEST_CONCURRENT_REQUESTS || 500);
 
 async function resetCounter(count) {

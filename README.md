@@ -25,17 +25,17 @@ Redis executes Lua scripts as a single atomic operation — no other command can
 
 Two tests exercise this under load:
 
-- `inventory-service/test/reservation.lua.test.js` — 500 concurrent calls straight against Redis, no HTTP involved. Also asserts the stream ends up with exactly one entry per successful reservation, proving the decrement and the `XADD` stayed in lockstep.
-- `inventory-service/test/concurrency.test.js` — 500 concurrent `POST /reserve` calls through the real HTTP server, against a stock of 200.
+- `inventory-service/test/reservation.lua.test.js` — 500 concurrent calls straight against Redis against a stock of 100, no HTTP involved. Also asserts the stream ends up with exactly one entry per successful reservation, proving the decrement and the `XADD` stayed in lockstep.
+- `inventory-service/test/concurrency.test.js` — 500 concurrent `POST /reserve` calls through the real HTTP server, against a stock of 100.
 
 Actual output from a local run:
 
 ```
-requests=500 initialStock=200 succeeded=200 soldOut=300 finalRemaining=0
+requests=500 initialStock=100 succeeded=100 soldOut=400 finalRemaining=0
 PASS: no oversell over HTTP, no negative counter, exact accounting.
 ```
 
-200 succeeded, 300 got clean `409`s, and the Redis counter landed on exactly zero. Both tests run in CI (`.github/workflows/ci.yml`) against a real Redis service container, and the build fails if oversell ever happens.
+100 succeeded, 400 got clean `409`s, and the Redis counter landed on exactly zero. Both tests run in CI (`.github/workflows/ci.yml`) against a real Redis service container, and the build fails if oversell ever happens.
 
 **A live production run surfaced a real, separate lesson.** Firing 500 truly concurrent requests from a browser at the deployed Render free-tier instance produced 0 visible successes and 500 client-side "no response" errors — the single free container couldn't get HTTP responses back to the browser fast enough under that burst. Checking the source of truth directly told a different story: `orders/count` went up by exactly 500 and `/remaining` landed on exactly 0. Every request had actually been processed correctly server-side — the atomic reservation logic held under real infrastructure stress that the free-tier demo hosting itself couldn't keep up with. The portal originally folded network failures into the "Sold Out" bucket, which misrepresented what happened; it now tracks "No Response" as a distinct outcome from a real `409`, and says explicitly that it isn't proof of a real sold-out. For a live demo on the free tier, keep concurrency around 50–100 — the backend can correctly process far more than that, but the free container can't answer that many callers at once.
 
@@ -64,7 +64,7 @@ inventory-service (Express)                 order-service (Express + ws)
 brew install redis   # or use Docker if you have it — see below
 redis-server --daemonize yes
 
-cd inventory-service && npm install && TICKET_COUNT=20 node src/server.js &
+cd inventory-service && npm install && TICKET_COUNT=100 node src/server.js &
 cd order-service && npm install && node --experimental-sqlite src/server.js &
 cd portal && node server.js &
 ```

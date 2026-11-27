@@ -28,7 +28,7 @@ Environment variables:
 | Key | Value |
 |---|---|
 | `REDIS_URL` | the Redis internal connection string from step 1 |
-| `TICKET_COUNT` | `500` (or whatever stock you want for the demo) |
+| `TICKET_COUNT` | `100` (or whatever stock you want for the demo) |
 | `STREAM_KEY` | `ticket_reservations` |
 | `ADMIN_RESET_SECRET` | a strong random value — **do not reuse the local dev default** |
 
@@ -73,13 +73,13 @@ Commit that change (with your real Render URLs from steps 2–3) and push — Re
 
 ## 5. Resetting between demos
 
-The ticket counter doesn't reset itself. Before each live run:
+The portal resets the stock to `TICKET_COUNT` on every page load (and the server refuses that reset while a rush is in progress, so it can never refill stock mid-test). To set a custom count instead:
 
 ```bash
 curl -X POST https://ticketrush-inventory.onrender.com/admin/reset \
   -H "Content-Type: application/json" \
   -H "x-admin-secret: <ADMIN_RESET_SECRET>" \
-  -d '{"count": 500}'
+  -d '{"count": 100}'
 ```
 
 Never redeploy just to reset the counter — the endpoint exists precisely so you don't have to.
@@ -96,7 +96,7 @@ This build environment didn't have Docker installed, so local development here r
 brew install redis
 redis-server --daemonize yes
 
-cd inventory-service && npm install && REDIS_URL=redis://localhost:6379 TICKET_COUNT=500 node src/server.js &
+cd inventory-service && npm install && REDIS_URL=redis://localhost:6379 TICKET_COUNT=100 node src/server.js &
 cd order-service && npm install && REDIS_URL=redis://localhost:6379 node --experimental-sqlite src/server.js &
 cd portal && node server.js &
 ```

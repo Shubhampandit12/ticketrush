@@ -6,10 +6,19 @@ const { reserve, initCounter, getRemaining, RESULT } = require('./reservation');
 // PORT takes precedence: hosts like Render inject it and expect the app to
 // bind there regardless of app-specific env var names.
 const PORT = process.env.PORT || process.env.INVENTORY_PORT || 4001;
-const TICKET_COUNT = Number(process.env.TICKET_COUNT || 500);
+const TICKET_COUNT = Number(process.env.TICKET_COUNT || 100);
 const STREAM_KEY = process.env.STREAM_KEY || 'ticket_reservations';
 const ADMIN_RESET_SECRET = process.env.ADMIN_RESET_SECRET || 'change-me-in-production';
 const COUNTER_KEY = 'tickets:remaining';
+
+// The public demo reset is refused while reservations are still arriving,
+// so a page load (by this viewer or anyone else) can never refill the stock
+// in the middle of a rush. "In progress" = a /reserve request was seen in
+// the last RUSH_QUIET_MS. This is in-process state, which is fine for a
+// single inventory-service instance; with several instances it would need
+// to live in Redis instead.
+const RUSH_QUIET_MS = Number(process.env.RUSH_QUIET_MS || 3000);
+let lastReserveAt = 0;
 
 const redis = createRedisClient();
 const app = express();
@@ -42,6 +51,7 @@ app.get('/remaining', async (req, res) => {
 // decrement itself succeeds — the Lua script does both atomically, so
 // there's no window where a ticket is decremented with no matching event.
 app.post('/reserve', async (req, res) => {
+  lastReserveAt = Date.now();
   const reservationId = uuidv4();
   const result = await reserve(redis, COUNTER_KEY, STREAM_KEY, reservationId, Date.now().toString());
 
@@ -69,10 +79,18 @@ app.post('/admin/reset', async (req, res) => {
 // to the server's own fixed TICKET_COUNT, never an arbitrary value from the
 // caller, so there's nothing for an anonymous visitor to abuse beyond
 // restocking the demo. The portal calls this on every page load so each
-// visitor sees a fresh stock regardless of what a previous visitor did —
-// intended for sequential demo use (one viewer at a time); a page load
-// from a second viewer while a first is mid-test will rewind their count.
+// visitor sees a fresh stock regardless of what a previous visitor did.
+// It is refused with 409 while a rush is in progress (see RUSH_QUIET_MS),
+// so a reset can never land mid-rush and refill the stock; the portal
+// retries until the rush is over.
 app.post('/demo/reset', async (req, res) => {
+  const sinceLastReserve = Date.now() - lastReserveAt;
+  if (sinceLastReserve < RUSH_QUIET_MS) {
+    return res.status(409).json({
+      error: 'rush in progress',
+      retryAfterMs: RUSH_QUIET_MS - sinceLastReserve,
+    });
+  }
   await initCounter(redis, COUNTER_KEY, TICKET_COUNT);
   res.json({ status: 'reset', remaining: TICKET_COUNT });
 });

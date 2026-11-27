@@ -17,7 +17,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
       INVENTORY_PORT: 4001
-      TICKET_COUNT: 500
+      TICKET_COUNT: 100
       STREAM_KEY: ticket_reservations
       ADMIN_RESET_SECRET: ${ADMIN_RESET_SECRET:-change-me-in-production}
     ports:

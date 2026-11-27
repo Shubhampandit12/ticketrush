@@ -39,19 +39,39 @@ async function fetchRemaining() {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Resets stock to the server's fixed default on every page load, so each
 // visitor sees a fresh demo regardless of what a previous visitor did.
-// Runs before the WebSocket connects / the first /remaining fetch, so the
-// very first number anyone sees is already the reset value, not a stale
-// one that then jumps. Intended for one viewer at a time — a page load
-// from a second visitor while a first is mid-test will rewind their count.
+// The Rush button stays disabled until the server has confirmed the reset,
+// so a slow reset (e.g. a free-tier cold start taking 30-60s) can never
+// land in the middle of this viewer's rush. If the server answers 409, a
+// rush is in progress right now (another viewer); wait and retry instead
+// of rewinding their count. Returns the confirmed stock, or null on give-up.
 async function resetOnLoad() {
-  try {
-    await fetch(`${INVENTORY_URL}/demo/reset`, { method: 'POST' });
-  } catch (err) {
-    // Free-tier cold start or a transient network blip — not fatal, the
-    // page still works, it just starts from whatever count was already there.
+  const deadline = Date.now() + 120000;
+  let attempt = 0;
+  while (Date.now() < deadline) {
+    attempt += 1;
+    try {
+      const res = await fetch(`${INVENTORY_URL}/demo/reset`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        return data.remaining;
+      }
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        statusEl.textContent = 'another rush is in progress — waiting for it to finish...';
+        await sleep(Math.max(500, data.retryAfterMs || 1000));
+        continue;
+      }
+    } catch (err) {
+      // Cold start or a transient network blip — keep retrying.
+    }
+    statusEl.textContent = `waking up the server (attempt ${attempt})...`;
+    await sleep(2000);
   }
+  return null;
 }
 
 // A request lands in exactly one bucket: the server said yes (201), the
@@ -95,8 +115,17 @@ async function simulateRush() {
   fetchRemaining();
 }
 
+rushBtn.disabled = true;
 rushBtn.addEventListener('click', simulateRush);
-resetOnLoad().then(() => {
+statusEl.textContent = 'resetting stock...';
+resetOnLoad().then((stock) => {
+  if (stock === null) {
+    statusEl.textContent = 'could not reset the stock — refresh the page to try again';
+    return;
+  }
+  renderCounter(stock);
+  statusEl.textContent = `ready — ${stock} tickets in stock`;
+  rushBtn.disabled = false;
   connectWebSocket();
   fetchRemaining();
 });
